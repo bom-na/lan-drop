@@ -393,6 +393,99 @@ pub async fn download_file(
     Ok(())
 }
 
+/// Manually connect to a peer by `IP:Port` when router multicast (mDNS) is blocked.
+#[tauri::command]
+pub async fn add_peer_manual(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    address: String,
+) -> Result<PeerInfo, String> {
+    let cleaned = address
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+
+    let (host, port_str) = cleaned
+        .rsplit_once(':')
+        .ok_or_else(|| "Định dạng địa chỉ không hợp lệ. Hãy nhập dạng IP:Port (VD: 192.168.1.110:54321).".to_string())?;
+    let host = host.trim();
+    let port: u16 = port_str
+        .trim()
+        .parse()
+        .map_err(|_| "Cổng (Port) không hợp lệ.".to_string())?;
+
+    if host.is_empty() || port == 0 {
+        return Err("Hãy nhập đầy đủ IP và Port của máy kia.".to_string());
+    }
+
+    let (room_hash, self_peer) = {
+        let guard = state.read().await;
+        let room = guard
+            .room
+            .as_ref()
+            .ok_or_else(|| "Chưa kết nối phòng nào".to_string())?;
+        (
+            room.room_hash.clone(),
+            PeerInfo {
+                id: guard.device_id.clone(),
+                name: room.device_name.clone(),
+                ip: room.local_ip.clone(),
+                port: room.port,
+            },
+        )
+    };
+
+    let url = format!("http://{host}:{port}/api/handshake");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|err| format!("Không tạo được kết nối: {err}"))?;
+
+    let response = client
+        .post(&url)
+        .header("x-room-hash", &room_hash)
+        .json(&self_peer)
+        .send()
+        .await
+        .map_err(|_| {
+            format!(
+                "Không kết nối được tới {host}:{port}. Hãy kiểm tra lại IP:Port, tường lửa hoặc lớp mạng."
+            )
+        })?;
+
+    if !response.status().is_success() {
+        let message = match response.status().as_u16() {
+            401 => "Sai mã phòng! Máy đích đang nhập mã phòng khác.".to_string(),
+            503 => "Máy đích chưa bấm Kết nối vào phòng.".to_string(),
+            code => format!("Máy đích từ chối kết nối (mã lỗi {code})."),
+        };
+        return Err(message);
+    }
+
+    let mut remote: PeerInfo = response
+        .json()
+        .await
+        .map_err(|_| "Phản hồi từ máy đích không hợp lệ.".to_string())?;
+
+    if remote.id == self_peer.id {
+        return Err("Đây là địa chỉ của chính máy bạn.".to_string());
+    }
+
+    // Use the exact host & port we successfully reached.
+    remote.ip = host.to_string();
+    remote.port = port;
+
+    let peers = {
+        let mut guard = state.write().await;
+        guard.peers.insert(remote.id.clone(), remote.clone());
+        guard.peers_snapshot()
+    };
+    let _ = app.emit("peers-updated", peers);
+
+    Ok(remote)
+}
+
 /// Pin / unpin the main window above other windows.
 #[tauri::command]
 pub fn toggle_always_on_top(app: AppHandle, enable: bool) -> Result<(), String> {

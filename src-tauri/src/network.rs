@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use tauri::{AppHandle, Emitter};
 
 use crate::state::{AppState, MdnsSession, PeerInfo, SERVICE_TYPE};
@@ -34,6 +34,11 @@ pub async fn start(app: AppHandle, state: AppState) -> Result<(), String> {
         "Không khởi động được tìm kiếm mạng LAN (mDNS). Có thể cổng UDP 5353 đang bị tường lửa chặn."
             .to_string()
     })?;
+
+    // Pin mDNS to the primary LAN interface so virtual adapters (VMware/VPN)
+    // do not hijack multicast discovery.
+    let _ = daemon.disable_interface(IfKind::All);
+    let _ = daemon.enable_interface(IfKind::Addr(host_ip));
 
     let short_id: String = device_id.chars().take(8).collect();
     let host_name = format!("lan-drop-{short_id}.local.");

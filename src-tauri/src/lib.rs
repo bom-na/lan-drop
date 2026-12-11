@@ -81,6 +81,7 @@ pub fn run() {
             commands::send_text,
             commands::share_files,
             commands::download_file,
+            commands::add_peer_manual,
             commands::toggle_always_on_top,
         ])
         .run(tauri::generate_context!())

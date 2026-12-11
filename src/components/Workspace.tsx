@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Inbox, LogOut, Pin, PinOff, Trash2 } from "lucide-react";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { Check, Copy, Inbox, Loader2, LogOut, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 
 import { initialOf } from "../lib/format";
 import type { ConnectionInfo, PeerInfo, SharedItem } from "../types";
@@ -19,18 +20,74 @@ interface WorkspaceProps {
   onSend: (text: string) => Promise<void>;
   onPickFiles: () => Promise<void>;
   onSave: (item: SharedItem) => void;
+  onAddPeer: (address: string) => Promise<void>;
 }
 
-function PeerBadge({ peers, selfName }: { peers: PeerInfo[]; selfName: string }) {
+async function copyAddress(value: string) {
+  try {
+    await writeText(value);
+  } catch {
+    await navigator.clipboard.writeText(value);
+  }
+}
+
+function PeerBadge({
+  connection,
+  peers,
+  onAddPeer,
+}: {
+  connection: ConnectionInfo;
+  peers: PeerInfo[];
+  onAddPeer: (address: string) => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
+  const [address, setAddress] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
   const online = peers.length + 1;
+  const selfAddress = `${connection.local_ip}:${connection.port}`;
+
+  useEffect(() => {
+    if (!open) return;
+    function handleOutside(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [open]);
+
+  async function handleCopySelf() {
+    try {
+      await copyAddress(selfAddress);
+      setCopiedAddr(true);
+      window.setTimeout(() => setCopiedAddr(false), 1500);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function handleManualSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = address.trim();
+    if (!trimmed || adding) return;
+
+    setAdding(true);
+    try {
+      await onAddPeer(trimmed);
+      setAddress("");
+    } catch {
+      /* toast shown by App */
+    } finally {
+      setAdding(false);
+    }
+  }
 
   return (
-    <div
-      className="relative"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -45,21 +102,38 @@ function PeerBadge({ peers, selfName }: { peers: PeerInfo[]; selfName: string })
       </button>
 
       {open && (
-        <div className="absolute left-0 top-9 z-30 w-52 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-lg shadow-neutral-900/5">
+        <div className="absolute left-0 top-9 z-30 w-64 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-lg shadow-neutral-900/10">
           <p className="border-b border-neutral-100 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
             Trong phòng
           </p>
-          <ul className="max-h-48 overflow-y-auto py-1">
+          <ul className="max-h-44 overflow-y-auto py-1">
             <li className="flex items-center gap-2 px-3 py-1.5">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[9.5px] font-semibold text-indigo-700">
-                {initialOf(selfName)}
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[9.5px] font-semibold text-indigo-700">
+                {initialOf(connection.device_name)}
               </span>
-              <span className="truncate text-[12px] text-neutral-700">{selfName}</span>
-              <span className="ml-auto text-[10px] text-neutral-400">bạn</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12px] font-medium text-neutral-700">
+                  {connection.device_name}{" "}
+                  <span className="font-normal text-neutral-400">(bạn)</span>
+                </p>
+                <p className="font-mono text-[10px] text-neutral-400">{selfAddress}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopySelf()}
+                title="Sao chép IP:Port của máy này"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
+              >
+                {copiedAddr ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
             </li>
             {peers.map((peer) => (
               <li key={peer.id} className="flex items-center gap-2 px-3 py-1.5">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-neutral-100 text-[9.5px] font-semibold text-neutral-600">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[9.5px] font-semibold text-neutral-600">
                   {initialOf(peer.name)}
                 </span>
                 <span className="truncate text-[12px] text-neutral-700">{peer.name}</span>
@@ -67,6 +141,36 @@ function PeerBadge({ peers, selfName }: { peers: PeerInfo[]; selfName: string })
               </li>
             ))}
           </ul>
+
+          <form
+            onSubmit={handleManualSubmit}
+            className="border-t border-neutral-100 bg-neutral-50/70 p-2.5"
+          >
+            <p className="mb-1.5 text-[10px] font-medium text-neutral-500">
+              Không tự thấy máy kia? Kết nối bằng IP:Port:
+            </p>
+            <div className="flex items-center gap-1.5">
+              <input
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="192.168.1.110:54321"
+                spellCheck={false}
+                className="min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 font-mono text-[11px] text-neutral-800 outline-none placeholder:text-neutral-400 focus:border-indigo-400"
+              />
+              <button
+                type="submit"
+                disabled={!address.trim() || adding}
+                className="flex h-7 shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2 text-[11px] font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {adding ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Plus className="h-3 w-3" />
+                )}
+                Thêm
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -86,6 +190,7 @@ export function Workspace({
   onSend,
   onPickFiles,
   onSave,
+  onAddPeer,
 }: WorkspaceProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -94,12 +199,17 @@ export function Workspace({
     if (node) node.scrollTop = node.scrollHeight;
   }, [items.length]);
 
+  const selfAddress = `${connection.local_ip}:${connection.port}`;
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200/80 bg-white/80 px-2 backdrop-blur">
-        <PeerBadge peers={peers} selfName={connection.device_name} />
+        <PeerBadge connection={connection} peers={peers} onAddPeer={onAddPeer} />
 
-        <span className="ml-1 truncate font-mono text-[10px] text-neutral-400" title={connection.room_hash}>
+        <span
+          className="ml-1 truncate font-mono text-[10px] text-neutral-400"
+          title={connection.room_hash}
+        >
           #{connection.room_hash.slice(0, 6)}
         </span>
 
@@ -148,6 +258,11 @@ export function Workspace({
             <p className="mt-1 text-[11.5px] leading-relaxed text-neutral-400">
               Gõ tin nhắn bên dưới, hoặc kéo file từ máy tính thả vào cửa sổ để gửi ngay.
             </p>
+            {peers.length === 0 && (
+              <p className="mt-3 rounded-lg border border-neutral-200/80 bg-white px-2.5 py-1.5 font-mono text-[10.5px] text-neutral-500">
+                Địa chỉ máy này: {selfAddress}
+              </p>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">

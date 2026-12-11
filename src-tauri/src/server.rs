@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::net::TcpListener;
 use tokio_util::io::ReaderStream;
 
-use crate::state::{AppState, SharedItem};
+use crate::state::{AppState, PeerInfo, SharedItem};
 
 /// State handed to every Axum handler.
 #[derive(Clone)]
@@ -37,6 +37,7 @@ pub async fn start(app: AppHandle, state: AppState) -> Result<u16, String> {
 
     let router = Router::new()
         .route("/api/message", post(receive_message))
+        .route("/api/handshake", post(handshake))
         .route("/api/file/{file_id}", get(serve_file))
         .with_state(ServerCtx {
             app,
@@ -82,6 +83,50 @@ async fn receive_message(
     }
 
     (StatusCode::OK, "ok").into_response()
+}
+
+/// `POST /api/handshake` — allows two devices to pair manually by `IP:Port`
+/// when a router drops mDNS multicast between Ethernet and Wi-Fi.
+async fn handshake(
+    State(ctx): State<ServerCtx>,
+    headers: HeaderMap,
+    Json(remote_peer): Json<PeerInfo>,
+) -> Response {
+    let (room_hash, self_peer) = {
+        let guard = ctx.state.read().await;
+        let Some(room) = guard.room.as_ref() else {
+            return (StatusCode::SERVICE_UNAVAILABLE, "Chưa vào phòng").into_response();
+        };
+        (
+            room.room_hash.clone(),
+            PeerInfo {
+                id: guard.device_id.clone(),
+                name: room.device_name.clone(),
+                ip: room.local_ip.clone(),
+                port: room.port,
+            },
+        )
+    };
+
+    let provided = headers
+        .get("x-room-hash")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+
+    if provided != room_hash {
+        return (StatusCode::UNAUTHORIZED, "Sai mã phòng").into_response();
+    }
+
+    if !remote_peer.id.is_empty() && remote_peer.id != self_peer.id {
+        let peers = {
+            let mut guard = ctx.state.write().await;
+            guard.peers.insert(remote_peer.id.clone(), remote_peer);
+            guard.peers_snapshot()
+        };
+        let _ = ctx.app.emit("peers-updated", peers);
+    }
+
+    (StatusCode::OK, Json(self_peer)).into_response()
 }
 
 #[derive(Debug, Deserialize)]

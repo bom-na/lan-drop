@@ -8,6 +8,7 @@ import { ConnectScreen } from "./components/ConnectScreen";
 import { DropOverlay } from "./components/DropOverlay";
 import { Workspace } from "./components/Workspace";
 import {
+  addPeerManual,
   disconnectRoom,
   downloadFile,
   sendText,
@@ -148,6 +149,18 @@ export default function App() {
     [showNotice],
   );
 
+  const handleAddPeer = useCallback(
+    async (address: string) => {
+      try {
+        await addPeerManual(address);
+      } catch (error) {
+        showNotice(String(error));
+        throw error;
+      }
+    },
+    [showNotice],
+  );
+
   const handleTogglePin = useCallback(async () => {
     const next = !pinned;
     try {
@@ -227,6 +240,7 @@ export default function App() {
           onSend={handleSend}
           onPickFiles={handlePickFiles}
           onSave={(item) => void handleSave(item)}
+          onAddPeer={handleAddPeer}
         />
       ) : (
         <ConnectScreen onConnected={handleConnected} onError={showNotice} />

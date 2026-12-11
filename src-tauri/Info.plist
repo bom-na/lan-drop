@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>LAN Drop cần quyền truy cập Mạng nội bộ (Local Network) để tự động tìm kiếm và truyền chữ, tệp trực tiếp giữa các thiết bị trong cùng mạng LAN.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_landrop._tcp</string>
+  </array>
+</dict>
+</plist>
