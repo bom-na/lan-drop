@@ -45,6 +45,14 @@ pub async fn teardown(app: &AppHandle, state: &AppState) {
     let _ = app.emit("peers-updated", Vec::<PeerInfo>::new());
 }
 
+fn short_net_error(err: &reqwest::Error) -> String {
+    let mut source: &dyn std::error::Error = err;
+    while let Some(next) = source.source() {
+        source = next;
+    }
+    source.to_string()
+}
+
 /// Sends items to every peer of the room, in parallel.
 /// Errors only when there were peers and none of them accepted the payload.
 async fn broadcast(state: &AppState, items: &[SharedItem]) -> Result<(), String> {
@@ -62,6 +70,7 @@ async fn broadcast(state: &AppState, items: &[SharedItem]) -> Result<(), String>
 
     let total = peers.len();
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|err| format!("Không tạo được HTTP client: {err}"))?;
@@ -80,7 +89,7 @@ async fn broadcast(state: &AppState, items: &[SharedItem]) -> Result<(), String>
                     .send()
                     .await
                     .and_then(|response| response.error_for_status())
-                    .map_err(|err| format!("{} ({}): {err}", peer.name, peer.ip))?;
+                    .map_err(|err| format!("{} ({}): {}", peer.name, peer.ip, short_net_error(&err)))?;
             }
             Ok::<(), String>(())
         }
@@ -90,10 +99,10 @@ async fn broadcast(state: &AppState, items: &[SharedItem]) -> Result<(), String>
     let failures: Vec<String> = results.into_iter().filter_map(Result::err).collect();
 
     if failures.len() == total {
-        return Err(
-            "Không gửi được tới máy nào trong phòng (máy kia có thể đã offline hoặc cổng mạng bị tường lửa chặn)."
-                .to_string(),
-        );
+        return Err(format!(
+            "Không gửi được tới máy trong phòng ({}).",
+            failures.join("; ")
+        ));
     }
 
     if !failures.is_empty() {
@@ -287,6 +296,7 @@ pub async fn download_file(
     );
 
     let client = reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(10))
         .build()
         .map_err(|err| format!("Không tạo được kết nối tải file: {err}"))?;
@@ -438,6 +448,7 @@ pub async fn add_peer_manual(
 
     let url = format!("http://{host}:{port}/api/handshake");
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(6))
         .build()
         .map_err(|err| format!("Không tạo được kết nối: {err}"))?;
@@ -448,9 +459,10 @@ pub async fn add_peer_manual(
         .json(&self_peer)
         .send()
         .await
-        .map_err(|_| {
+        .map_err(|err| {
             format!(
-                "Không kết nối được tới {host}:{port}. Hãy kiểm tra lại IP:Port, tường lửa hoặc lớp mạng."
+                "Không kết nối được tới {host}:{port} ({}).",
+                short_net_error(&err)
             )
         })?;
 
